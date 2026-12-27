@@ -81,7 +81,7 @@ Test set, scored after refitting on train + validation:
 
 ## Getting Started
 
-Requires Python 3.12.
+Requires Python 3.14.
 
 ```bash
 python -m venv .venv
