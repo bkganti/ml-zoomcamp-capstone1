@@ -145,3 +145,22 @@ curl -X POST http://localhost:9696/predict \
 ```
 
 `education`, `cigs_per_day`, `bp_meds`, `tot_chol`, `bmi`, `heart_rate` and `glucose` may be omitted; the pipeline imputes them. Unknown fields and out-of-range values return HTTP 422.
+
+---
+
+## Test Evidence
+
+### train the model (`python train.py`)
+[Output logs](test_evidece/test_run_logs.txt)
+### Smoke test (`python test_service.py`)
+![Terminal output of test_service.py with all checks passed](test_evidence/test_service_evidence.jpg)
+![Test uvicorn API](test_evidence/test_uvicorn_evidence.jpg)
+
+### Interactive API docs
+![Swagger UI showing a /predict response](test_evidence/test_api_1.jpg)
+![Evidence two](test_evidence/test_api_2.jpg)
+![Evidence for curl command](test_evidence/test_curl.jpg)
+
+### Docker container
+![Service running in Docker and passing the smoke test](test_evidence/docker_build_evidence.jpg)
+![test service for docker](test_evidence/run_test_service_for_docker.jpg)
