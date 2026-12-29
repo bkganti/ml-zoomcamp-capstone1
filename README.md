@@ -41,6 +41,12 @@ heart-disease-risk-prediction/
 ├── train.py                    # Reproducible script: trains final pipeline & saves models/model.bin
 ├── predict.py                  # FastAPI web service loading models/model.bin
 ├── test_service.py             # Sample client script sending JSON requests to /predict
+├── load_test.py                # Concurrent requests, to trigger the Kubernetes autoscaler
+├── k8s/
+│   ├── kind-config.yaml        # Local cluster, with the service port mapped to localhost
+│   ├── deployment.yaml         # Pods, resource limits, health probes, rolling updates
+│   ├── service.yaml            # NodePort service on port 30080
+│   └── hpa.yaml                # Autoscaling from 2 to 4 pods on CPU usage
 ├── requirements.txt            # Pinned Python dependencies
 ├── Dockerfile                  # Container image definition for predict.py
 ├── .dockerignore
@@ -122,6 +128,75 @@ docker build -t chd-risk .
 docker run --rm -p 9696:9696 chd-risk
 ```
 
+### Deploy to Kubernetes
+
+This runs the same image on a local [kind](https://kind.sigs.k8s.io/) cluster. It needs Docker, [kubectl](https://kubernetes.io/docs/tasks/tools/) and [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) (tested with v0.33.0).
+
+```mermaid
+flowchart LR
+    client[Client] -->|localhost:30080| svc[Service<br/>NodePort]
+    svc --> p1[Pod]
+    svc --> p2[Pod]
+    svc -.-> p3[Up to 4 pods]
+    metrics[metrics-server] -->|CPU usage| hpa[HPA]
+    hpa -->|sets replicas| dep[Deployment]
+    dep --> p1
+    dep --> p2
+    dep -.-> p3
+```
+
+**1. Create the cluster and load the image.** kind cannot see local Docker images until they are loaded.
+
+```bash
+kind create cluster --config k8s/kind-config.yaml
+docker build -t chd-risk:v1 .
+kind load docker-image chd-risk:v1 --name chd-risk
+```
+
+**2. Install metrics-server**, which gives the autoscaler its CPU readings. The patch is needed because kind's kubelet certificates are self-signed.
+
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.2/components.yaml
+kubectl patch -n kube-system deployment metrics-server --type=json \
+  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+```
+
+**3. Deploy and test.**
+
+```bash
+kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml -f k8s/hpa.yaml
+kubectl rollout status deployment/chd-risk
+python test_service.py http://localhost:30080
+```
+
+**4. Watch it scale.** Run the load test in one terminal and `kubectl get hpa -w` in another. The pod count returns to 2 about five minutes after the load stops.
+
+```bash
+python load_test.py --seconds 60
+```
+
+**5. Release a new version without downtime**, and roll it back.
+
+```bash
+docker build -t chd-risk:v2 .
+kind load docker-image chd-risk:v2 --name chd-risk
+kubectl set image deployment/chd-risk chd-risk=chd-risk:v2
+kubectl rollout status deployment/chd-risk
+kubectl rollout undo deployment/chd-risk
+```
+
+**6. Clean up.**
+
+```bash
+kind delete cluster --name chd-risk
+```
+
+Design choices:
+
+* **Startup probe.** Importing scikit-learn and loading the model takes several seconds on a limited CPU. The startup probe allows for this, so the liveness probe does not restart a pod that is still loading.
+* **Zero-downtime rollouts.** `maxUnavailable: 0` keeps every old pod until its replacement is ready, and a 5-second `preStop` delay lets the Service stop routing to a pod before it exits.
+* **Sizing.** Each pod requests 150m CPU. With an earlier setting of 200m and 5 pods, the fifth stayed `Pending` on a 2-CPU machine, and a full deployment left no room for the extra pod a rollout needs.
+
 ---
 
 ## API
@@ -164,3 +239,6 @@ curl -X POST http://localhost:9696/predict \
 ### Docker container
 ![Service running in Docker and passing the smoke test](test_evidence/docker_build_evidence.jpg)
 ![test service for docker](test_evidence/run_test_service_for_docker.jpg)
+
+### Kubernetes
+[Output logs](test_evidence/kubernetes_test_logs.txt): smoke test, autoscaling under load, and requests sent during a rollout, a rollback and a pod deletion.

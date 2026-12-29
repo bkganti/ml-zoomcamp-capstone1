@@ -1,0 +1,10 @@
+# Local cluster. Maps NodePort 30080 to localhost, so no port-forward is needed.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: chd-risk
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 30080
+        listenAddress: "127.0.0.1"

@@ -1,0 +1,20 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: chd-risk
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: chd-risk
+  minReplicas: 2
+  # 4 pods, plus 1 extra during a rollout, fit on a 2-CPU machine
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          # Percentage of the CPU request (150m), averaged over the pods
+          averageUtilization: 50
